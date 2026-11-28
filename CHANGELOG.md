@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Updated dependencies: `anyhow` 1.0.105.
+  ([#50](https://github.com/514-labs/dnsglobe/pull/50))
+
 ### Fixed
 
 - The minimum supported Rust version is now declared as 1.88, which is what
