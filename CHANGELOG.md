@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-28
+
 ### Changed
 
 - Updated dependencies: `anyhow` 1.0.105, `clap` 4.6.10, `futures` 0.3.34,
