@@ -8,8 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Updated dependencies: `anyhow` 1.0.105.
-  ([#50](https://github.com/514-labs/dnsglobe/pull/50))
+- Updated dependencies: `anyhow` 1.0.105, `clap` 4.6.10.
+  ([#50](https://github.com/514-labs/dnsglobe/pull/50),
+  [#51](https://github.com/514-labs/dnsglobe/pull/51))
 
 ### Fixed
 
