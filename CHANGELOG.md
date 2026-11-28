@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The minimum supported Rust version is now declared as 1.88, which is what
+  dnsglobe's terminal and DNS libraries already required; the old 1.85
+  declaration let `cargo install` start on 1.85–1.87 and then fail.
+  ([#48](https://github.com/514-labs/dnsglobe/pull/48))
+
 ## [0.5.0] - 2026-08-07
 
 ### Changed
