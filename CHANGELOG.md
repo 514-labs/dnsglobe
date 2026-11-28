@@ -9,12 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Updated dependencies: `anyhow` 1.0.105, `clap` 4.6.10, `futures` 0.3.34,
-  `hickory-resolver` 0.26.4, `serde` 1.0.229.
+  `hickory-resolver` 0.26.4, `serde` 1.0.229, `tokio` 1.54.1.
   ([#50](https://github.com/514-labs/dnsglobe/pull/50),
   [#51](https://github.com/514-labs/dnsglobe/pull/51),
   [#52](https://github.com/514-labs/dnsglobe/pull/52),
   [#53](https://github.com/514-labs/dnsglobe/pull/53),
-  [#54](https://github.com/514-labs/dnsglobe/pull/54))
+  [#54](https://github.com/514-labs/dnsglobe/pull/54),
+  [#55](https://github.com/514-labs/dnsglobe/pull/55))
 
 ### Fixed
 
