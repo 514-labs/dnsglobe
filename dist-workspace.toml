@@ -24,3 +24,8 @@ dispatch-releases = true
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
+
+# GitHub retired the macos-14 image that dist 0.32 defaults to for Apple
+# Silicon builds; jobs on it are cancelled before they start.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
