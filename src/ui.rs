@@ -447,14 +447,14 @@ fn draw_table(frame: &mut Frame, app: &mut App, summary: &Summary, complete: boo
                                 Cell::from(Span::styled(code.clone(), text)),
                             )
                         }
-                        QueryResult::ServFail => (
+                        QueryResult::ServFail(reason) => (
                             Span::styled("✗", th.error.style().bold()),
                             Span::styled("SERVFAIL", th.error.style().bold()),
                             time,
                             Cell::from(""),
                             Cell::from(""),
                             Cell::from(Span::styled(
-                                "can't resolve — broken delegation or DNSSEC?",
+                                crate::dns::servfail_text(reason.as_deref()).to_string(),
                                 th.error.tint(),
                             )),
                         ),
@@ -665,7 +665,7 @@ fn draw_map(
                             }
                         }
                         QueryResult::NoRecords(_)
-                        | QueryResult::ServFail
+                        | QueryResult::ServFail(_)
                         | QueryResult::Error(_) => th.error.hue(),
                     }),
                 };

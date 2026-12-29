@@ -596,10 +596,11 @@ fn print_round(app: &App, summary: &app::Summary, multi: bool) {
                         let status = if ignored { "NO-ECS " } else { "NONE   " };
                         format!("{status} {:>5}ms  {code}", elapsed.as_millis())
                     }
-                    dns::QueryResult::ServFail => {
+                    dns::QueryResult::ServFail(reason) => {
                         format!(
-                            "FAIL    {:>5}ms  SERVFAIL (can't resolve — broken delegation or DNSSEC?)",
-                            elapsed.as_millis()
+                            "FAIL    {:>5}ms  SERVFAIL ({})",
+                            elapsed.as_millis(),
+                            dns::servfail_text(reason.as_deref())
                         )
                     }
                     dns::QueryResult::Error(err) => {

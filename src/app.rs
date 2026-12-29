@@ -980,7 +980,7 @@ impl App {
                         QueryResult::Records { .. } if self.ttl_verdict(i, now).is_some() => 0,
                         QueryResult::Records { .. } => 1, // differs
                         QueryResult::NoRecords(_) => 2,
-                        QueryResult::ServFail => 3,
+                        QueryResult::ServFail(_) => 3,
                         QueryResult::Error(_) => 4,
                     },
                     RowState::Pending => 6,
@@ -1069,7 +1069,7 @@ impl App {
                     }
                 }
                 QueryResult::NoRecords(_) => summary.no_records += 1,
-                QueryResult::ServFail => summary.servfail += 1,
+                QueryResult::ServFail(_) => summary.servfail += 1,
                 QueryResult::Error(_) => summary.errors += 1,
             }
         }
@@ -1849,7 +1849,7 @@ mod tests {
                 ecs_honored: None,
             },
             RowState::Done {
-                result: QueryResult::ServFail,
+                result: QueryResult::ServFail(None),
                 elapsed: Duration::from_millis(10),
                 at: Instant::now(),
                 ecs_honored: None,
@@ -1894,7 +1894,7 @@ mod tests {
         // hold the percentage below 100% and keep watch mode polling.
         let mut app = app_with_answers(&[&["x"], &["x"]]);
         app.rows.push(RowState::Done {
-            result: QueryResult::ServFail,
+            result: QueryResult::ServFail(None),
             elapsed: Duration::from_millis(20),
             at: Instant::now(),
             ecs_honored: None,
@@ -1912,7 +1912,7 @@ mod tests {
         let mut app = app_with_answers(&[&["x"]]);
         for result in [
             QueryResult::Error("timeout".into()),
-            QueryResult::ServFail,
+            QueryResult::ServFail(None),
             QueryResult::NoRecords("NXDOMAIN".into()),
         ] {
             app.rows.push(RowState::Done {
@@ -2124,7 +2124,7 @@ mod tests {
         app.apply(QueryOutcome {
             resolver_index: n - 1, // out of bounds after the removal
             generation: first.generation,
-            result: QueryResult::ServFail,
+            result: QueryResult::ServFail(None),
             elapsed: Duration::from_millis(10),
             ecs_honored: None,
         });
