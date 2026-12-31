@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- SERVFAIL rows now show the reason the resolver gives, when it gives one
+  (Extended DNS Errors, RFC 8914) — for example "No Reachable Authority" for
+  a delegation to dead nameservers, or "RRSIGs Missing" for a DNSSEC problem —
+  instead of always guessing "broken delegation or DNSSEC?".
+  ([#61](https://github.com/514-labs/dnsglobe/pull/61))
+
 ## [0.5.1] - 2026-11-28
 
 ### Changed

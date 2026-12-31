@@ -19,6 +19,18 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 /// value (RFC 9715) hickory's resolver path also defaults to.
 const EDNS_PAYLOAD: u16 = 1232;
 
+/// EDNS option code for Extended DNS Errors (RFC 8914). hickory has no named
+/// variant for it, so it arrives as `EdnsOption::Unknown`.
+const EDE_OPTION: u16 = 15;
+
+/// Cap on the follow-up query that asks why a resolver said SERVFAIL. The
+/// verdict is already known by then, so a slow explanation isn't worth
+/// holding the row for as long as a real query.
+const EDE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Shown for a SERVFAIL the resolver didn't explain.
+const SERVFAIL_UNEXPLAINED: &str = "can't resolve — broken delegation or DNSSEC?";
+
 #[derive(Debug, Clone)]
 pub enum QueryResult {
     /// Record values (rdata strings) and the minimum TTL seen.
@@ -33,7 +45,9 @@ pub enum QueryResult {
     /// with the old servers gone) or a DNSSEC validation failure. Unlike
     /// REFUSED or a timeout this is a statement about the *domain*, so it
     /// counts toward the responding total and blocks 100% propagation.
-    ServFail,
+    /// Carries the resolver's own explanation (RFC 8914 Extended DNS Error)
+    /// when it gave one.
+    ServFail(Option<String>),
     /// No usable answer: timeout, network error, or the server refused to
     /// serve us (REFUSED). Says nothing about propagation, so these are
     /// excluded from the percentage.
@@ -134,7 +148,7 @@ pub async fn query(
     let start = Instant::now();
     let lookup = tokio::time::timeout(
         QUERY_TIMEOUT + Duration::from_secs(1),
-        resolver.lookup(name, rtype),
+        resolver.lookup(name.clone(), rtype),
     )
     .await;
     let elapsed = start.elapsed();
@@ -148,9 +162,12 @@ pub async fn query(
             NetError::Dns(DnsError::ResponseCode(ResponseCode::Refused)) => {
                 QueryResult::Error("refused".into())
             }
-            // hickory's error drops the EDE detail (e.g. "no reachable
-            // authority"), so the classification is all we get.
-            NetError::Dns(DnsError::ResponseCode(ResponseCode::ServFail)) => QueryResult::ServFail,
+            // hickory's error drops the response, and the EDE options with
+            // it, so the explanation takes a second, raw query. `elapsed` is
+            // already fixed: the detour doesn't count as resolver latency.
+            NetError::Dns(DnsError::ResponseCode(ResponseCode::ServFail)) => {
+                QueryResult::ServFail(servfail_reason(server, name, rtype).await)
+            }
             NetError::Dns(DnsError::ResponseCode(code)) => QueryResult::Error(code.to_string()),
             NetError::Dns(DnsError::NoRecordsFound(no_records)) => {
                 QueryResult::NoRecords(no_records.response_code.to_string())
@@ -237,16 +254,122 @@ pub fn fmt_ecs(subnet: &ClientSubnet) -> String {
     format!("{}/{}", subnet.addr(), subnet.source_prefix())
 }
 
-/// Recursive query carrying the client subnet in an EDNS OPT record.
-fn ecs_message(name: Name, rtype: RecordType, subnet: ClientSubnet) -> Message {
+/// Recursive query with an EDNS OPT record. The OPT alone is what invites
+/// Extended DNS Errors: RFC 8914 has no request option of its own.
+fn edns_message(name: Name, rtype: RecordType) -> Message {
     let mut message = Message::query();
     message.metadata.recursion_desired = true;
     message.add_query(Query::query(name, rtype));
     let mut edns = Edns::new();
     edns.set_max_payload(EDNS_PAYLOAD);
-    edns.options_mut().insert(EdnsOption::Subnet(subnet));
     message.edns = Some(edns);
     message
+}
+
+/// Recursive query carrying the client subnet in an EDNS OPT record.
+fn ecs_message(name: Name, rtype: RecordType, subnet: ClientSubnet) -> Message {
+    let mut message = edns_message(name, rtype);
+    message
+        .edns
+        .get_or_insert_default()
+        .options_mut()
+        .insert(EdnsOption::Subnet(subnet));
+    message
+}
+
+/// Repeat a query that just came back SERVFAIL to read the Extended DNS
+/// Errors off the raw response. Best effort: None when the resolver gives no
+/// reason, or when the repeat lands on a backend that doesn't fail.
+async fn servfail_reason(server: IpAddr, name: Name, rtype: RecordType) -> Option<String> {
+    let message = edns_message(name, rtype);
+    let response = tokio::time::timeout(EDE_TIMEOUT, exchange(server, &message))
+        .await
+        .ok()?
+        .ok()?;
+    if response.metadata.response_code != ResponseCode::ServFail {
+        return None;
+    }
+    extended_errors(&response)
+}
+
+/// Every Extended DNS Error in a response as `Name: extra text`, joined with
+/// `; ` — resolvers may send several (Cloudflare pairs "No Reachable
+/// Authority" with the network error behind it).
+fn extended_errors(response: &Message) -> Option<String> {
+    let errors: Vec<String> = response
+        .edns
+        .as_ref()?
+        .options()
+        .as_ref()
+        .iter()
+        .filter_map(|(_, option)| match option {
+            EdnsOption::Unknown(EDE_OPTION, data) => decode_ede(data),
+            _ => None,
+        })
+        .collect();
+    (!errors.is_empty()).then(|| errors.join("; "))
+}
+
+/// Decode one option body: a 16-bit INFO-CODE, then optional UTF-8 text.
+/// The text comes off the network and `--once` prints it straight to the
+/// terminal, so control characters (escape sequences) are dropped.
+fn decode_ede(data: &[u8]) -> Option<String> {
+    let (code, text) = data.split_first_chunk::<2>()?;
+    let code = u16::from_be_bytes(*code);
+    let text: String = String::from_utf8_lossy(text)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let text = text.trim();
+    let name = match ede_name(code) {
+        Some(name) => name.to_string(),
+        None => format!("EDE {code}"),
+    };
+    match (code, text) {
+        // "Other" with no text explains nothing.
+        (0, "") => None,
+        (0, text) => Some(text.to_string()),
+        (_, "") => Some(name),
+        (_, text) => Some(format!("{name}: {text}")),
+    }
+}
+
+/// INFO-CODE names from the RFC 8914 §4 registry. Later additions show up as
+/// their number.
+fn ede_name(code: u16) -> Option<&'static str> {
+    Some(match code {
+        0 => "Other",
+        1 => "Unsupported DNSKEY Algorithm",
+        2 => "Unsupported DS Digest Type",
+        3 => "Stale Answer",
+        4 => "Forged Answer",
+        5 => "DNSSEC Indeterminate",
+        6 => "DNSSEC Bogus",
+        7 => "Signature Expired",
+        8 => "Signature Not Yet Valid",
+        9 => "DNSKEY Missing",
+        10 => "RRSIGs Missing",
+        11 => "No Zone Key Bit Set",
+        12 => "NSEC Missing",
+        13 => "Cached Error",
+        14 => "Not Ready",
+        15 => "Blocked",
+        16 => "Censored",
+        17 => "Filtered",
+        18 => "Prohibited",
+        19 => "Stale NXDOMAIN Answer",
+        20 => "Not Authoritative",
+        21 => "Not Supported",
+        22 => "No Reachable Authority",
+        23 => "Network Error",
+        24 => "Invalid Data",
+        _ => return None,
+    })
+}
+
+/// What to show next to a SERVFAIL: the resolver's reason, or our best guess.
+pub fn servfail_text(reason: Option<&str>) -> &str {
+    reason.unwrap_or(SERVFAIL_UNEXPLAINED)
 }
 
 /// Map a raw response to the same `QueryResult` the resolver path yields,
@@ -266,7 +389,7 @@ fn classify_ecs_response(response: &Message, rtype: RecordType) -> (QueryResult,
             Some(honored),
         ),
         ResponseCode::Refused => (QueryResult::Error("refused".into()), None),
-        ResponseCode::ServFail => (QueryResult::ServFail, None),
+        ResponseCode::ServFail => (QueryResult::ServFail(extended_errors(response)), None),
         code => (QueryResult::Error(code.to_string()), None),
     }
 }
@@ -704,8 +827,63 @@ mod tests {
             &response(ResponseCode::ServFail, vec![], false),
             RecordType::A,
         );
-        assert!(matches!(result, QueryResult::ServFail));
+        assert!(matches!(result, QueryResult::ServFail(None)));
         assert_eq!(honored, None);
+    }
+
+    fn ede(code: u16, text: &str) -> EdnsOption {
+        let mut data = code.to_be_bytes().to_vec();
+        data.extend_from_slice(text.as_bytes());
+        EdnsOption::Unknown(EDE_OPTION, data)
+    }
+
+    #[test]
+    fn servfail_carries_every_extended_error_off_the_wire() {
+        let mut message = response(ResponseCode::ServFail, vec![], false);
+        let mut edns = Edns::new();
+        edns.options_mut()
+            .insert(ede(22, "at delegation example.com."));
+        edns.options_mut().insert(ede(23, ""));
+        message.edns = Some(edns);
+        // Round-trip through bytes: this pins how hickory surfaces option 15.
+        let message = Message::from_vec(&message.to_vec().unwrap()).unwrap();
+        let (result, _) = classify_ecs_response(&message, RecordType::A);
+        match result {
+            QueryResult::ServFail(Some(reason)) => assert_eq!(
+                reason,
+                "No Reachable Authority: at delegation example.com.; Network Error"
+            ),
+            other => panic!("expected an explained SERVFAIL, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn extended_errors_decode_codes_and_text() {
+        assert_eq!(decode_ede(&[0, 10]).as_deref(), Some("RRSIGs Missing"));
+        // Codes newer than our table stay identifiable.
+        assert_eq!(decode_ede(&[1, 0]).as_deref(), Some("EDE 256"));
+        // "Other" is only as useful as its text.
+        assert_eq!(
+            decode_ede(b"\0\0upstream down").as_deref(),
+            Some("upstream down")
+        );
+        assert_eq!(decode_ede(&[0, 0]), None);
+        // Too short to hold an INFO-CODE.
+        assert_eq!(decode_ede(&[0]), None);
+    }
+
+    #[test]
+    fn extended_error_text_cannot_carry_escape_sequences() {
+        assert_eq!(
+            decode_ede(b"\0\x16\x1b[31mdead\r\n").as_deref(),
+            Some("No Reachable Authority: [31mdead")
+        );
+    }
+
+    #[test]
+    fn unexplained_servfail_falls_back_to_the_guess() {
+        assert_eq!(servfail_text(None), SERVFAIL_UNEXPLAINED);
+        assert_eq!(servfail_text(Some("DNSSEC Bogus")), "DNSSEC Bogus");
     }
 
     #[test]
